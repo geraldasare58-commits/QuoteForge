@@ -996,5 +996,44 @@ async function generateChannelPost() {
 }
 let autoPostBusy = false;
 setInterval(async () => {
-  const s = getAutoPost();
-  if (!s.enabled || autoPostBusy) return;
+  const setting = getAutoPost();
+  if (!setting.enabled || autoPostBusy) return;
+  const intervalMs = Math.max(1, Number(setting.intervalMinutes || 7)) * 60 * 1000;
+  if (Date.now() - Number(setting.lastPostedAt || 0) < intervalMs) return;
+  autoPostBusy = true;
+  try {
+    const post = await generateChannelPost();
+    await bot.sendMessage(CHANNEL_USERNAME, post);
+    setting.lastPostedAt = Date.now();
+    saveAutoPost(setting);
+    console.log(`AI channel post published. Next post in ${setting.intervalMinutes || 7} minute(s).`);
+  } catch (error) {
+    console.error('AI channel auto-post failed:', error.message);
+  } finally {
+    autoPostBusy = false;
+  }
+}, 15 * 1000);
+
+// Auto-poster: scheduled adverts go to the channel, never to users' inboxes.
+setInterval(async () => {
+  const ads = getAds();
+  if (!ads.length) return;
+  const now = Date.now(); let changed = false;
+  for (const ad of ads) {
+    if (now - (ad.lastSentAt || 0) < Number(ad.hours || 1) * 60 * 60 * 1000) continue;
+    try {
+      if (ad.type === 'photo') await bot.sendPhoto(CHANNEL_USERNAME, ad.fileId, { caption: ad.text || undefined });
+      else if (ad.type === 'video') await bot.sendVideo(CHANNEL_USERNAME, ad.fileId, { caption: ad.text || undefined });
+      else await bot.sendMessage(CHANNEL_USERNAME, ad.text || 'QuoteForge advert');
+      ad.lastSentAt = now; changed = true;
+    } catch (error) { console.error(`Channel advert ${ad.id} failed:`, error.message); }
+  }
+  if (changed) saveAds(ads);
+}, 60 * 1000);
+
+bot.on('polling_error', error => console.error('Main bot polling error:', error.message));
+bot.on('error', error => console.error('Main bot error:', error.message));
+otpBot.on('polling_error', error => console.error('OTP bot polling error:', error.message));
+otpBot.on('error', error => console.error('OTP bot error:', error.message));
+
+console.log('🚀 QuoteForge is running...');
